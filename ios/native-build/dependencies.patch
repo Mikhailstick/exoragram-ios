@@ -85,7 +85,7 @@
 +
  ios_framework(
      name = "TelegramCoreFramework",
-+    linkopts = ["-Wl,-u,_exora_emoji_is_active"],
++    linkopts = ["-u,_exora_emoji_is_active"],
      bundle_id = "{telegram_bundle_id}.TelegramCore".format(
          telegram_bundle_id = telegram_bundle_id,
      ),
