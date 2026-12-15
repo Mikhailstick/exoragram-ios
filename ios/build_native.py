@@ -114,7 +114,8 @@ def export(source, output):
         if info.get("CFBundleIdentifier") != BUNDLE or info.get("LocalGiftsEnabled") is not True:
             raise RuntimeError("The archive does not identify the original ExoraGram client and features.")
         binary = plists[0].rsplit("/", 1)[0] + "/" + info["CFBundleExecutable"]
-        if MARKER not in ipa.read(binary):
+        core = plists[0].rsplit("/", 1)[0] + "/Frameworks/TelegramCoreFramework.framework/TelegramCoreFramework"
+        if MARKER not in ipa.read(binary) and (core not in ipa.namelist() or MARKER not in ipa.read(core)):
             raise RuntimeError("The archived native app is missing the linked Rust core.")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as stage:

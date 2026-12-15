@@ -69,3 +69,32 @@
          .testTarget(name: "LocalAnimationModelTests", dependencies: ["LocalAnimationModel"], path: "LocalGifts/AnimationTests")
      ]
  )
+--- a/Telegram/BUILD
++++ b/Telegram/BUILD
+@@ -863,8 +863,17 @@
+     ],
+ )
+ 
++# The generated list misses Rust archive symbols needed across framework boundaries.
++genrule(
++    name = "ExoraCoreExports",
++    srcs = [":TelegramCoreFrameworkExportedSymbols"],
++    outs = ["ExoraCore.exports"],
++    cmd = "(cat $< && echo && echo _EXORA_RUST_CORE_MARKER && echo _exora_emoji_is_active) > $@",
++)
++
+ ios_framework(
+     name = "TelegramCoreFramework",
++    linkopts = ["-Wl,-u,_exora_emoji_is_active"],
+     bundle_id = "{telegram_bundle_id}.TelegramCore".format(
+         telegram_bundle_id = telegram_bundle_id,
+     ),
+@@ -891,7 +900,7 @@
+     # Release only: debug keeps every symbol exported (debugger, faster edit-build cycle).
+     exported_symbols_lists = select({
+         ":debug": [],
+-        "//conditions:default": [":TelegramCoreFrameworkExportedSymbols"],
++        "//conditions:default": [":ExoraCoreExports"],
+     }),
+     deps = [
+         "//submodules/TelegramCore:TelegramCore",
