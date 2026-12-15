@@ -1,0 +1,250 @@
+--- a/Ghostgram/Features/Shared/Sources/Interface/EGLocalEmojiStatus.swift
++++ b/Ghostgram/Features/Shared/Sources/Interface/EGLocalEmojiStatus.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import ExoraRustCore
+ 
+ /// Local selection is separate from the server's status; disabling restores the server view.
+ public struct EGLocalEmojiStatus: Codable, Equatable {
+@@ -29,13 +30,8 @@
+         case .hidden:
+             return .hidden
+         case .emoji:
+-            guard let fileId = self.fileId, fileId != 0 else {
+-                return .original
+-            }
+-            if let expirationDate = self.expirationDate, expirationDate <= timestamp {
+-                return .original
+-            }
+-            return self
++            return exora_emoji_is_active(self.fileId ?? 0, self.expirationDate == nil ? 0 : 1,
++                self.expirationDate ?? 0, timestamp) == 1 ? self : .original
+         }
+     }
+ }
+--- a/Ghostgram/GGCore/Sources/Animations/EGAnimationPolicy.swift
++++ b/Ghostgram/GGCore/Sources/Animations/EGAnimationPolicy.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import ExoraRustCore
+ 
+ /// Only the duration and curve of an interface transition; no clocks or playback state.
+ public struct EGAnimationAdjustment: Equatable {
+@@ -14,7 +15,7 @@
+ 
+     public init(enabled: Bool = false, speed: Double = 1.0, smooth: Bool = false, reduceMotion: Bool = false) {
+         self.enabled = enabled
+-        self.speed = speed.isFinite && speed > 0.0 ? min(2.0, max(0.5, speed)) : 1.0
++        self.speed = exora_animation_speed(speed)
+         self.smooth = smooth
+         self.reduceMotion = reduceMotion
+     }
+@@ -23,22 +24,20 @@
+ 
+     /// nil means that the caller must retain its original duration and timing function.
+     public func adjustment(duration: Double, keyPath: String) -> EGAnimationAdjustment? {
+-        guard self.enabled, duration.isFinite, duration > 0.0 else {
+-            return nil
++        guard self.enabled else { return nil }
++        var path = keyPath
++        var adjusted = 0.0
++        var smoothTiming: UInt8 = 0
++        let ok = path.withUTF8 {
++            exora_animation_adjust(1, self.speed, self.smooth ? 1 : 0, self.reduceMotion ? 1 : 0,
++                duration, $0.baseAddress, $0.count, &adjusted, &smoothTiming)
+         }
+-        let scaled = duration / self.speed
+-        // Extreme imported/input values must never introduce infinity or a zero-duration spring.
+-        var effectiveDuration = max(0.001, scaled.isFinite && scaled > 0.0 ? scaled : duration)
+-        let spatial = Self.isSpatialKeyPath(keyPath)
+-        if self.reduceMotion && spatial {
+-            effectiveDuration = min(effectiveDuration, 0.01)
+-        }
+-        return EGAnimationAdjustment(duration: effectiveDuration, usesSmoothTiming: (self.smooth && (spatial || keyPath == "opacity")) || (self.reduceMotion && spatial))
++        guard ok == 1 else { return nil }
++        return EGAnimationAdjustment(duration: adjusted, usesSmoothTiming: smoothTiming == 1)
+     }
+ 
+-    private static let spatialKeyPaths = ["position", "bounds", "frame", "transform", "sublayerTransform", "anchorPoint"]
+-
+     public static func isSpatialKeyPath(_ keyPath: String) -> Bool {
+-        return self.spatialKeyPaths.contains { keyPath == $0 || keyPath.hasPrefix($0 + ".") }
++        var path = keyPath
++        return path.withUTF8 { exora_animation_is_spatial($0.baseAddress, $0.count) == 1 }
+     }
+ }
+--- a/submodules/TelegramCore/Sources/LocalGifts/LocalGiftsLedger.swift
++++ b/submodules/TelegramCore/Sources/LocalGifts/LocalGiftsLedger.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import ExoraRustCore
+ 
+ public enum LocalGiftsError: Error, Equatable {
+     case invalidAmount
+@@ -22,40 +23,16 @@
+     public static let scale: Int64 = 1_000_000_000
+ 
+     public static func parse(_ text: String) -> Int64? {
+-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+-        guard parts.count <= 2, !text.isEmpty,
+-              parts.allSatisfy({ $0.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) }) else {
+-            return nil
+-        }
+-        let fraction = parts.count == 2 ? String(parts[1]) : ""
+-        guard fraction.count <= 9, !parts[0].isEmpty || !fraction.isEmpty,
+-              let whole = Int64(parts[0].isEmpty ? "0" : String(parts[0])),
+-              let fractionalNano = Int64(fraction + String(repeating: "0", count: 9 - fraction.count)) else {
+-            return nil
+-        }
+-        let (wholeNano, multiplicationOverflow) = whole.multipliedReportingOverflow(by: Self.scale)
+-        let (amount, additionOverflow) = wholeNano.addingReportingOverflow(fractionalNano)
+-        guard !multiplicationOverflow, !additionOverflow else {
+-            return nil
+-        }
+-        return amount
++        var value: Int64 = 0
++        var input = text.trimmingCharacters(in: .whitespacesAndNewlines)
++        let ok = input.withUTF8 { exora_ton_parse($0.baseAddress, $0.count, &value) }
++        return ok == 1 ? value : nil
+     }
+ 
+     public static func format(_ nano: Int64) -> String {
+-        let magnitude = nano.magnitude
+-        let whole = magnitude / UInt64(Self.scale)
+-        let remainder = magnitude % UInt64(Self.scale)
+-        let sign = nano < 0 ? "-" : ""
+-        guard remainder != 0 else {
+-            return "\(sign)\(whole)"
+-        }
+-        let digits = String(remainder)
+-        var fraction = String(repeating: "0", count: 9 - digits.count) + digits
+-        while fraction.last == "0" {
+-            fraction.removeLast()
+-        }
+-        return "\(sign)\(whole).\(fraction)"
++        var bytes = [UInt8](repeating: 0, count: 32)
++        let count = exora_ton_format(nano, &bytes, 32)
++        return String(decoding: bytes.prefix(count), as: UTF8.self)
+     }
+ }
+ 
+@@ -149,12 +126,11 @@
+ 
+     /// Local wallet spending history, newest first and isolated by currency.
+     public func expenses(currency: LocalGiftCurrency) -> [LocalGiftReceipt] {
+-        return self.receipts.filter { $0.currency == currency }.sorted { lhs, rhs in
+-            if lhs.timestamp != rhs.timestamp {
+-                return lhs.timestamp > rhs.timestamp
+-            }
+-            return lhs.sequence > rhs.sequence
+-        }
++        let rows = self.receipts.filter { $0.currency == currency }
++        let keys = rows.map { ExoraExpenseKey(timestamp: $0.timestamp, sequence: $0.sequence) }
++        var indices = [Int](repeating: 0, count: rows.count)
++        exora_sort_expense_indices(keys, keys.count, &indices)
++        return indices.map { rows[$0] }
+     }
+ 
+     /// Reset only the local marketplace mask, leaving balances, gifts and history intact.
+@@ -176,14 +152,12 @@
+     }
+ 
+     private static func addingGrant(_ amount: Int64, to balance: Int64) throws -> Int64 {
+-        guard amount > 0 else {
+-            throw LocalGiftsError.invalidAmount
+-        }
+-        let (result, overflow) = balance.addingReportingOverflow(amount)
+-        guard !overflow else {
+-            throw LocalGiftsError.balanceOverflow
+-        }
+-        return result
++        var result: Int64 = 0
++        switch exora_wallet_grant(amount, balance, &result) {
++        case 0: return result
++        case 2: throw LocalGiftsError.balanceOverflow
++        default: throw LocalGiftsError.invalidAmount
++        }
+     }
+ 
+     /// Repeating a request with the same UUID returns its original receipt without another debit.
+@@ -206,31 +180,19 @@
+         if let previous = self.receipts.first(where: { $0.id == requestId }) {
+             return previous
+         }
+-        guard cost > 0 else {
+-            throw LocalGiftsError.invalidAmount
+-        }
+-        guard currency != .ton || kind == .collectible else {
+-            throw LocalGiftsError.unsupportedCurrency
+-        }
+-        if let collectibleId {
+-            guard kind == .collectible, collectibleId > 0 else {
+-                throw LocalGiftsError.invalidAmount
+-            }
+-            guard !self.purchasedCollectibleIds.contains(collectibleId) else {
+-                throw LocalGiftsError.collectibleAlreadyPurchased
+-            }
+-        }
+-        if kind == .stars && cost > Int64(Int32.max) {
+-            throw LocalGiftsError.starsTransferTooLarge
+-        }
+-        let availableBalance = currency == .ton ? self.tonBalanceNano : self.balance
+-        guard availableBalance >= cost else {
+-            throw LocalGiftsError.insufficientBalance
+-        }
+-        guard self.lastSequence < 1_000_000_000 else {
+-            throw LocalGiftsError.exhaustedMessageIds
+-        }
+-        let nextBalance = availableBalance - cost
++        let available = currency == .ton ? self.tonBalanceNano : self.balance
++        var nextBalance: Int64 = 0
++        switch exora_wallet_spend(cost, available, self.lastSequence, currency == .ton,
++            kind == .collectible, kind == .stars, collectibleId != nil, collectibleId ?? 0,
++            collectibleId.map { self.purchasedCollectibleIds.contains($0) } ?? false, &nextBalance) {
++        case 0: break
++        case 3: throw LocalGiftsError.unsupportedCurrency
++        case 4: throw LocalGiftsError.collectibleAlreadyPurchased
++        case 5: throw LocalGiftsError.starsTransferTooLarge
++        case 6: throw LocalGiftsError.insufficientBalance
++        case 7: throw LocalGiftsError.exhaustedMessageIds
++        default: throw LocalGiftsError.invalidAmount
++        }
+         let receipt = LocalGiftReceipt(
+             id: requestId,
+             sequence: self.lastSequence + 1,
+--- a/submodules/TelegramCore/Sources/LocalGifts/LocalGiftsMarketFilter.swift
++++ b/submodules/TelegramCore/Sources/LocalGifts/LocalGiftsMarketFilter.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import ExoraRustCore
+ 
+ /// Filters only the local projection of the marketplace. Prices remain in their exact currency units.
+ public struct LocalGiftsMarketFilter: Codable, Equatable {
+@@ -25,11 +26,8 @@
+     }
+ 
+     public var isValid: Bool {
+-        if let minimumPrice = self.minimumPrice, minimumPrice < 0 { return false }
+-        if let maximumPrice = self.maximumPrice, maximumPrice < 0 { return false }
+-        if let minimumPrice = self.minimumPrice, let maximumPrice = self.maximumPrice, minimumPrice > maximumPrice { return false }
+-        if self.currency == .any && (self.minimumPrice != nil || self.maximumPrice != nil) { return false }
+-        return true
++        return exora_market_bounds_valid(self.currency == .any ? 1 : 0, self.minimumPrice == nil ? 0 : 1, self.minimumPrice ?? 0,
++            self.maximumPrice == nil ? 0 : 1, self.maximumPrice ?? 0) == 1
+     }
+ 
+     public mutating func selectCurrency(_ currency: Currency) {
+@@ -54,9 +52,8 @@
+         case .stars: price = starsPrice
+         case .gram: price = gramPriceNano
+         }
+-        guard let price, price >= 0 else { return false }
+-        if let minimumPrice = self.minimumPrice, price < minimumPrice { return false }
+-        if let maximumPrice = self.maximumPrice, price > maximumPrice { return false }
+-        return true
++        guard let price else { return false }
++        return exora_market_matches_price(price, self.minimumPrice == nil ? 0 : 1, self.minimumPrice ?? 0,
++            self.maximumPrice == nil ? 0 : 1, self.maximumPrice ?? 0) == 1
+     }
+ }

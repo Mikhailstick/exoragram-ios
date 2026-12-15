@@ -1,0 +1,71 @@
+--- a/Ghostgram/GGCore/BUILD
++++ b/Ghostgram/GGCore/BUILD
+@@ -13,6 +13,7 @@
+         "-warnings-as-errors",
+     ],
+     deps = [
++        "//ExoraRustCore:ExoraRustCore",
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+     ],
+     visibility = [
+--- a/Ghostgram/Features/Shared/BUILD
++++ b/Ghostgram/Features/Shared/BUILD
+@@ -13,6 +13,7 @@
+         "-warnings-as-errors",
+     ],
+     deps = [
++        "//ExoraRustCore:ExoraRustCore",
+         "//Ghostgram/GGCore:GGCore",
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+         "//submodules/Postbox:Postbox",
+@@ -31,8 +32,8 @@
+     visibility = ["//Ghostgram/Features/AntiDelete:__pkg__"],
+ )
+ 
+-# Host (macOS) tests of the pure merges of 2026-10-27 — the one send delay and the one «no pull to the
+-# next channel or topic» switch: only their Foundation files. Not part of the app build. Run with
++# Host (macOS) tests of the pure merges of 2026-10-27 вЂ” the one send delay and the one В«no pull to the
++# next channel or topicВ» switch: only their Foundation files. Not part of the app build. Run with
+ #   ./build-input/bazel-9.2.0-darwin-arm64 test //Ghostgram/Features/Shared:GGFeaturesSharedTests
+ swift_test(
+     name = "GGFeaturesSharedTests",
+--- a/submodules/TelegramCore/BUILD
++++ b/submodules/TelegramCore/BUILD
+@@ -18,6 +18,7 @@
+         "-warnings-as-errors",
+     ],
+     deps = [
++        "//ExoraRustCore:ExoraRustCore",
+         "//submodules/TelegramApi:TelegramApi",
+         "//submodules/MtProtoKit:MtProtoKit",
+         "//submodules/MediaPreuploadRegistry:MediaPreuploadRegistry",
+--- a/Package.swift
++++ b/Package.swift
+@@ -1,18 +1,24 @@
+ // swift-tools-version: 5.9
+ import PackageDescription
++import Foundation
++
++let archive = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
++    .appendingPathComponent("ExoraRustCore/host/libexora_native_core.a").path
+ 
+ // This package exercises only the Foundation ledger; it does not replace the Bazel iOS build.
+ let package = Package(
+     name: "LocalGiftsLedger",
+     products: [.library(name: "LocalGiftsLedger", targets: ["LocalGiftsLedger"])],
+     targets: [
+-        .target(name: "LocalGiftsLedger", path: "submodules/TelegramCore/Sources/LocalGifts",
++        .target(name: "ExoraRustCore", path: "ExoraRustCore", sources: ["host.c"],
++            publicHeadersPath: "include", linkerSettings: [.unsafeFlags([archive]), .linkedLibrary("iconv")]),
++        .target(name: "LocalGiftsLedger", dependencies: ["ExoraRustCore"], path: "submodules/TelegramCore/Sources/LocalGifts",
+             exclude: ["LocalGiftsStore.swift", "LocalGiftsMarketFilterSettings.swift"], sources: ["LocalGiftsLedger.swift", "LocalGiftsAppPolicy.swift", "LocalGiftsBackup.swift", "LocalGiftsMarketFilter.swift"]),
+         .testTarget(name: "LocalGiftsLedgerTests", dependencies: ["LocalGiftsLedger"], path: "LocalGifts/Tests"),
+-        .target(name: "LocalPremiumModel", path: "Ghostgram/Features/Shared/Sources/Interface",
++        .target(name: "LocalPremiumModel", dependencies: ["ExoraRustCore"], path: "Ghostgram/Features/Shared/Sources/Interface",
+             exclude: ["InterfaceShared.swift", "EGLocalPremiumSettings.swift", "EGAnimationSettings.swift"], sources: ["EGLocalEmojiStatus.swift"]),
+         .testTarget(name: "LocalPremiumModelTests", dependencies: ["LocalPremiumModel"], path: "LocalGifts/PremiumTests"),
+-        .target(name: "LocalAnimationModel", path: "Ghostgram/GGCore/Sources/Animations", exclude: ["EGAnimationControls.swift"], sources: ["EGAnimationPolicy.swift"]),
++        .target(name: "LocalAnimationModel", dependencies: ["ExoraRustCore"], path: "Ghostgram/GGCore/Sources/Animations", exclude: ["EGAnimationControls.swift"], sources: ["EGAnimationPolicy.swift"]),
+         .testTarget(name: "LocalAnimationModelTests", dependencies: ["LocalAnimationModel"], path: "LocalGifts/AnimationTests")
+     ]
+ )

@@ -1,0 +1,72 @@
+name: Build ExoraGram Rust IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "CFBundleVersion"
+        type: number
+        default: 10
+        required: true
+  push:
+    branches: [rust-ios]
+    paths:
+      - "rust/native-core/**"
+      - "ios/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/rust-ios.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      LOCALGIFTS_BUNDLE_ID: dev.localgram.client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Prepare Rust and Xcode
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+            export PATH="$HOME/.cargo/bin:$PATH"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-apple-ios
+      - name: Test the Rust core
+        run: cargo test --workspace --locked
+      - name: Restore the original ExoraGram sources
+        run: python3 bootstrap.py --destination client
+      - uses: actions/cache/restore@v4
+        id: bazel-cache
+        with:
+          path: ~/localgram-bazel-cache
+          key: localgram-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.json') }}-rust-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            localgram-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.json') }}-
+      - name: Build and verify the native iPhone app with Rust
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: python3 ios/build_native.py --client client --build-number "${BUILD_NUMBER:-$((GITHUB_RUN_NUMBER + 9))}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ExoraGram-Rust-IPA
+          path: artifacts/ExoraGram-Rust.ipa
+          if-no-files-found: error
+      - uses: actions/cache/save@v4
+        if: success() && steps.bazel-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/localgram-bazel-cache
+          key: ${{ steps.bazel-cache.outputs.cache-primary-key }}

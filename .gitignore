@@ -2,3 +2,4 @@ client/
 artifacts/
 _build/
 __pycache__/
+target/
